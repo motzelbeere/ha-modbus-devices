@@ -7,6 +7,7 @@ from typing import Any
 from homeassistant.components.sensor import (
     CONF_STATE_CLASS,
     RestoreSensor,
+    SensorDeviceClass,
     SensorEntity,
 )
 from homeassistant.const import (
@@ -30,7 +31,10 @@ from homeassistant.helpers.update_coordinator import (
 from . import get_hub
 from .const import (
     _LOGGER,
+    ATTR_RAW_VALUE,
     CONF_DEVICE_ADDRESS,
+    CONF_MAP,
+    CONF_MAP_DEFAULT,
     CONF_SCALE,
     CONF_SLAVE_COUNT,
     CONF_VIRTUAL_COUNT,
@@ -40,8 +44,51 @@ from .const import (
 )
 from .entity import ModbusStructEntity, build_modbus_device_info
 from .modbus import ModbusHub
+from .validators import map_options, map_value
 
 PARALLEL_UPDATES = 1
+
+
+class ModbusMapMixin:
+    """Optional translation of the raw value to a text (map:), enum sensor."""
+
+    _attr_name: str | None
+    _attr_native_value: Any
+    _map: dict[int, str] | None = None
+
+    def _setup_map(self, entry: dict[str, Any]) -> None:
+        """Turn the sensor into an enum sensor if map: is configured."""
+        if (mapping := entry.get(CONF_MAP)) is None:
+            return
+        self._map = mapping
+        self._map_default: str | None = entry.get(CONF_MAP_DEFAULT)
+        self._map_unknown: set[int] = set()
+        self._attr_device_class = SensorDeviceClass.ENUM
+        self._attr_options = map_options(mapping, self._map_default)
+        self._attr_extra_state_attributes = {ATTR_RAW_VALUE: None}
+
+    def _map_native_value(self, value: Any) -> Any:
+        """Return value, translated if map: is configured."""
+        if self._map is None:
+            return value
+        raw = None if value is None else int(value)
+        self._attr_extra_state_attributes = {ATTR_RAW_VALUE: raw}
+        if raw is not None and raw not in self._map and raw not in self._map_unknown:
+            # HA raises if an enum state is not in options, so never return it
+            self._map_unknown.add(raw)
+            _LOGGER.warning(
+                "Modbus sensor %s: value %s not in map, state is %s",
+                self._attr_name,
+                raw,
+                self._map_default or "unknown",
+            )
+        return map_value(raw, self._map, self._map_default)
+
+    def _map_restored_value(self, value: Any) -> Any:
+        """Drop a restored state that is no longer a valid option."""
+        if self._map is not None and value not in self._attr_options:
+            return None
+        return value
 
 
 async def async_setup_entry(
@@ -88,7 +135,9 @@ async def async_setup_platform(
     async_add_entities(sensors)
 
 
-class ModbusRegisterSensor(ModbusStructEntity, RestoreSensor, SensorEntity):
+class ModbusRegisterSensor(
+    ModbusMapMixin, ModbusStructEntity, RestoreSensor, SensorEntity
+):
     """Modbus register sensor."""
 
     def __init__(
@@ -114,6 +163,7 @@ class ModbusRegisterSensor(ModbusStructEntity, RestoreSensor, SensorEntity):
             self._value_is_int = False
         if self._precision > 0 and self._data_type not in ["string", "custom"]:
             self._attr_suggested_display_precision = self._precision
+        self._setup_map(entry)
 
     async def async_setup_slaves(
         self, hass: HomeAssistant, slave_count: int, entry: dict[str, Any]
@@ -141,7 +191,7 @@ class ModbusRegisterSensor(ModbusStructEntity, RestoreSensor, SensorEntity):
         await self.async_base_added_to_hass()
         state = await self.async_get_last_sensor_data()
         if state:
-            self._attr_native_value = state.native_value
+            self._attr_native_value = self._map_restored_value(state.native_value)
 
     async def _async_update(self) -> None:
         """Update the state of the sensor."""
@@ -170,18 +220,19 @@ class ModbusRegisterSensor(ModbusStructEntity, RestoreSensor, SensorEntity):
                     else:
                         result_array.append(None)
 
-                self._attr_native_value = result_array[0]
+                self._attr_native_value = self._map_native_value(result_array[0])
                 self._coordinator.async_set_updated_data(result_array)
             else:
-                self._attr_native_value = None
+                self._attr_native_value = self._map_native_value(None)
                 result_array = (self._slave_count + 1) * [None]
                 self._coordinator.async_set_updated_data(result_array)
         else:
-            self._attr_native_value = result
+            self._attr_native_value = self._map_native_value(result)
         self.async_write_ha_state()
 
 
 class SlaveSensor(
+    ModbusMapMixin,
     CoordinatorEntity[DataUpdateCoordinator[list[float | None] | None]],
     RestoreSensor,
     SensorEntity,
@@ -210,6 +261,7 @@ class SlaveSensor(
         self._attr_native_unit_of_measurement = entry.get(CONF_UNIT_OF_MEASUREMENT)
         self._attr_state_class = entry.get(CONF_STATE_CLASS)
         self._attr_device_class = entry.get(CONF_DEVICE_CLASS)
+        self._setup_map(entry)
         self._attr_available = False
         device_address = entry.get(CONF_DEVICE_ADDRESS) or entry.get(CONF_SLAVE, 1)
         self._attr_device_info = build_modbus_device_info(
@@ -220,7 +272,7 @@ class SlaveSensor(
     async def async_added_to_hass(self) -> None:
         """Handle entity which will be added."""
         if state := await self.async_get_last_state():
-            self._attr_native_value = state.state
+            self._attr_native_value = self._map_restored_value(state.state)
         await super().async_added_to_hass()
 
     @callback
@@ -231,6 +283,6 @@ class SlaveSensor(
             self._attr_native_value = None
             self._attr_available = False
         else:
-            self._attr_native_value = result[self._idx]
+            self._attr_native_value = self._map_native_value(result[self._idx])
             self._attr_available = True
         super()._handle_coordinator_update()

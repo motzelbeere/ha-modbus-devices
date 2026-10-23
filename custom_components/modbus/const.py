@@ -25,6 +25,8 @@ CONF_DATA_TYPE = "data_type"
 CONF_DEVICE_ADDRESS = "device_address"
 CONF_FANS = "fans"
 CONF_INPUT_TYPE = "input_type"
+CONF_MAP = "map"
+CONF_MAP_DEFAULT = "map_default"
 CONF_MAX_TEMP = "max_temp"
 CONF_MAX_VALUE = "max_value"
 CONF_MIN_TEMP = "min_temp"
@@ -123,6 +125,7 @@ ATTR_HUB = "hub"
 ATTR_UNIT = "unit"
 ATTR_SLAVE = "slave"
 ATTR_VALUE = "value"
+ATTR_RAW_VALUE = "raw_value"
 
 
 class DataType(StrEnum):

@@ -112,6 +112,52 @@ All four sensors appear in the HA UI under the "Multi-Channel Meter" device.
 
 Unterstützte Plattformen / Supported platforms: `sensors:`, `binary_sensors:`, `switches:` (die ersten beiden wie in der nativen Integration, `switches:` ist eine Erweiterung dieses Forks / the first two match the native integration, `switches:` is an extension of this fork).
 
+### `map:` — Zahlenwert als Text / numeric value as text (ab / since 1.3.0)
+
+Viele Geräte liefern Statuscodes (z. B. `0` = Standby, `1` = Heizen). Mit dem optionalen Schlüssel `map:` übersetzt ein Sensor den Registerwert direkt in einen Text — ohne zusätzlichen Template-Sensor. Der Sensor wird zum Aufzählungs-Sensor (`device_class: enum`, die Texte sind die `options`), bleibt am Gerät und zeigt den Zahlenwert weiter im Attribut `raw_value`.
+
+Many devices report status codes (e.g. `0` = standby, `1` = heating). With the optional key `map:` a sensor translates the register value into a text directly — no extra template sensor needed. The sensor becomes an enum sensor (`device_class: enum`, the texts are its `options`), stays attached to its device and keeps the number in the attribute `raw_value`.
+
+```yaml
+sensors:
+  - name: "WP Betriebszustand"
+    address: 1003
+    data_type: uint16
+    unique_id: lambda_wp_betriebszustand
+    map:
+      0: Standby
+      1: Heizen
+      10: Sommerbetrieb
+    map_default: Unbekannt   # optional
+```
+
+| Key | Pflicht / Required | Beschreibung / Description |
+|-----|--------------------|---------------------------|
+| `map` | ❌ | `Wert: Text`, mindestens ein Eintrag; Schlüssel ganzzahlig oder Hex (`0x10`) / `value: text`, at least one entry; integer or hex keys |
+| `map_default` | ❌ | Text für Werte, die nicht in `map` stehen (nur mit `map`) / text for values not in `map` (only with `map`) |
+
+**Unbekannte Werte / Unknown values:** Steht ein Wert nicht in `map`, zeigt der Sensor `map_default` — ohne `map_default` ist der Zustand `unknown`. `raw_value` zeigt in beiden Fällen die Zahl, im Log erscheint pro unbekanntem Wert einmal eine Warnung. Home Assistant lehnt Enum-Zustände außerhalb der `options` ab; deshalb wird ein unbekannter Wert nie als Zustand geschrieben. `nan_value`-Treffer ergeben `unknown` mit `raw_value: null`, Lesefehler wie bisher `unavailable`.
+
+If a value is not in `map`, the sensor shows `map_default` — without `map_default` the state is `unknown`. In both cases `raw_value` shows the number and a warning is logged once per unknown value. Home Assistant rejects enum states outside `options`, so an unknown value is never written as state. A `nan_value` hit gives `unknown` with `raw_value: null`, read errors give `unavailable` as before.
+
+**Erlaubt / Allowed:** nur ganzzahlige Datentypen / integer data types only (`int16`, `uint16`, `int32`, `uint32`, `int64`, `uint64`), zusammen mit / together with `nan_value`, `swap`, `slave_count`/`virtual_count` (alle Kanäle teilen eine `map` / all channels share one `map`), `unique_id`, `scan_interval`, `input_type`, `slave`/`device_address`, `devices:`-Blöcken / blocks, `device_class: enum`.
+
+**Verboten (Config-Fehler) / Illegal (config error):**
+
+| Kombination / Combination | Grund / Reason |
+|---|---|
+| `data_type`: `float16/32/64`, `string`, `custom` | Kein eindeutiger Ganzzahlwert / no exact integer value |
+| `scale`, `offset`, `precision`, `min_value`, `max_value`, `zero_suppress` | Würden den Rohwert vor der Zuordnung verändern / would alter the raw value before mapping |
+| `unit_of_measurement`, `state_class` | Von HA für Enum-Sensoren nicht erlaubt / not allowed by HA for enum sensors |
+| `device_class` ≠ `enum` | `map` setzt immer `enum` / `map` always sets `enum` |
+| `map_default` ohne / without `map` | Wirkungslos / no effect |
+
+Ohne `map:` ändert sich nichts: gleiche Entitäten, Zustände und `unique_id`s, kein zusätzliches Attribut. Wird ein bestehender numerischer Sensor auf `map:` umgestellt, wechselt er zu einem Text-Sensor; bisherige Langzeitstatistiken dieses Sensors werden nicht fortgeführt.
+
+Without `map:` nothing changes: same entities, states and `unique_id`s, no extra attribute. Switching an existing numeric sensor to `map:` turns it into a text sensor; its previous long-term statistics are not continued.
+
+Beispiel / Example: [`example_configs/lambda_heatpump_map.yaml`](example_configs/lambda_heatpump_map.yaml)
+
 ### Modulare Konfiguration mit `!include`
 
 Die `configuration.yaml` bleibt kompakt. Jedes Gerät lebt in einer eigenen Datei.
@@ -212,6 +258,18 @@ Device Registry entry per devices: block
 ## Beispielkonfigurationen / Example configurations
 
 Fertige Gerätedefinitionen unter / Ready-to-use device definitions in [`example_configs/`](example_configs/).
+
+---
+
+## Tests
+
+Unit-Tests ohne Modbus-Verbindung und ohne laufendes Home Assistant. Benötigt eine Python-Umgebung mit `homeassistant`, `pymodbus` und `pytest`. `test_backward_compat.py` prüft, dass alle Beispielkonfigurationen mit dem aktuellen Code exakt so validiert werden wie mit dem Stand `v1.2.0` (`MODBUS_BASELINE_REF`); eigene Dateien lassen sich über `MODBUS_EXTRA_CONFIGS` (nur lesend) einbeziehen.
+
+Unit tests without a Modbus connection and without a running Home Assistant. Needs a Python environment with `homeassistant`, `pymodbus` and `pytest`. `test_backward_compat.py` checks that all example configs validate exactly as with `v1.2.0` (`MODBUS_BASELINE_REF`); own files can be added read-only via `MODBUS_EXTRA_CONFIGS`.
+
+```
+python -m pytest
+```
 
 ---
 

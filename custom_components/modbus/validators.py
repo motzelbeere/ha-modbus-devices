@@ -10,9 +10,11 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.components.climate import HVACMode
+from homeassistant.components.sensor import CONF_STATE_CLASS, SensorDeviceClass
 from homeassistant.const import (
     CONF_ADDRESS,
     CONF_COUNT,
+    CONF_DEVICE_CLASS,
     CONF_HOST,
     CONF_NAME,
     CONF_OFFSET,
@@ -21,6 +23,7 @@ from homeassistant.const import (
     CONF_STRUCTURE,
     CONF_TIMEOUT,
     CONF_TYPE,
+    CONF_UNIT_OF_MEASUREMENT,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.issue_registry import IssueSeverity, async_create_issue
@@ -30,6 +33,11 @@ from .const import (
     CONF_CURRENT_TEMP_SCALE,
     CONF_DATA_TYPE,
     CONF_FAN_MODE_VALUES,
+    CONF_MAP,
+    CONF_MAP_DEFAULT,
+    CONF_MAX_VALUE,
+    CONF_MIN_VALUE,
+    CONF_PRECISION,
     CONF_SCALE,
     CONF_SLAVE_COUNT,
     CONF_SWAP,
@@ -40,6 +48,7 @@ from .const import (
     CONF_TARGET_TEMP_OFFSET,
     CONF_TARGET_TEMP_SCALE,
     CONF_VIRTUAL_COUNT,
+    CONF_ZERO_SUPPRESS,
     DEFAULT_HUB,
     DEFAULT_OFFSET,
     DEFAULT_SCALE,
@@ -232,6 +241,82 @@ def nan_validator(value: Any) -> int:
         return int(value, 16)
     except (TypeError, ValueError) as err:
         raise vol.Invalid(f"invalid number {value}") from err
+
+
+MAP_DATA_TYPES = (
+    DataType.INT16,
+    DataType.INT32,
+    DataType.INT64,
+    DataType.UINT16,
+    DataType.UINT32,
+    DataType.UINT64,
+)
+
+# keys that change the raw value or make the sensor numeric, both illegal with map
+MAP_ILLEGAL_KEYS = (
+    CONF_SCALE,
+    CONF_OFFSET,
+    CONF_PRECISION,
+    CONF_MIN_VALUE,
+    CONF_MAX_VALUE,
+    CONF_ZERO_SUPPRESS,
+    CONF_UNIT_OF_MEASUREMENT,
+    CONF_STATE_CLASS,
+)
+
+
+def map_entries_validator(value: Any) -> dict[int, str]:
+    """Convert map to {int: text}, keys can be int or hex string like nan_value."""
+    if not isinstance(value, dict) or not value:
+        raise vol.Invalid(f"`{CONF_MAP}` must be a non-empty list of `value: text`")
+    mapping: dict[int, str] = {}
+    for key, text in value.items():
+        if isinstance(key, (bool, float)):
+            raise vol.Invalid(f"`{CONF_MAP}` key {key!r} is not an integer")
+        if text is None or isinstance(text, (dict, list)):
+            raise vol.Invalid(f"`{CONF_MAP}` text for {key!r} must be a string")
+        mapping[nan_validator(key)] = str(text)
+    return mapping
+
+
+def map_validator(config: dict[str, Any]) -> dict[str, Any]:
+    """Check that map/map_default are only combined with integer raw values."""
+    name = config[CONF_NAME]
+    if CONF_MAP not in config:
+        if CONF_MAP_DEFAULT in config:
+            raise vol.Invalid(f"{name}: `{CONF_MAP_DEFAULT}` needs `{CONF_MAP}`")
+        return config
+    data_type = config[CONF_DATA_TYPE]
+    if data_type not in MAP_DATA_TYPES:
+        raise vol.Invalid(
+            f"{name}: `{CONF_MAP}` illegal with `{CONF_DATA_TYPE}: {data_type}`, "
+            "only integer data types are allowed"
+        )
+    for key in MAP_ILLEGAL_KEYS:
+        if key in config:
+            raise vol.Invalid(f"{name}: `{key}` illegal with `{CONF_MAP}`")
+    device_class = config.get(CONF_DEVICE_CLASS)
+    if device_class not in (None, SensorDeviceClass.ENUM):
+        raise vol.Invalid(
+            f"{name}: `{CONF_DEVICE_CLASS}: {device_class}` illegal with `{CONF_MAP}`, "
+            f"only `{SensorDeviceClass.ENUM}` is allowed"
+        )
+    return config
+
+
+def map_options(mapping: dict[int, str], default: str | None) -> list[str]:
+    """Return enum options for a map, without duplicates, in map order."""
+    texts = [*mapping.values(), default] if default is not None else mapping.values()
+    return list(dict.fromkeys(texts))
+
+
+def map_value(
+    value: int | None, mapping: dict[int, str], default: str | None
+) -> str | None:
+    """Translate raw value to text, None (state unknown) if not mapped."""
+    if value is None:
+        return None
+    return mapping.get(value, default)
 
 
 def duplicate_fan_mode_validator(config: dict[str, Any]) -> dict:

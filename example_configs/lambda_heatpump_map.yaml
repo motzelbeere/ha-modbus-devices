@@ -1,0 +1,63 @@
+# Example: map: on status registers (Lambda heat pump, excerpt)
+#
+# map: translates the raw register value into a text. The sensor becomes an
+# enum sensor (device_class: enum, options = the map texts) and keeps the raw
+# number in the attribute raw_value.
+#
+# Values not listed in map: show map_default if set, otherwise the state is
+# "unknown" (raw_value still shows the number, a warning is logged once).
+#
+# map: only works with integer data types and must not be combined with
+# scale, offset, precision, min_value, max_value, zero_suppress,
+# unit_of_measurement or state_class.
+#
+# The codes below are an excerpt for illustration, check them against the
+# Modbus documentation of your heat pump.
+
+- name: lambda
+  type: tcp
+  host: 192.168.1.70  # TODO: IP address of your heat pump
+  port: 502
+
+  devices:
+    - name: "Lambda EU13L"
+      manufacturer: "Lambda"
+      model: "EU13L"
+      device_address: 1
+
+      sensors:
+        - name: "WP Betriebszustand"
+          address: 1003
+          data_type: uint16
+          scan_interval: 15
+          unique_id: lambda_wp_betriebszustand
+          map:
+            0: Standby
+            1: Heizen
+            10: Sommerbetrieb
+
+        - name: "WP Fehlerzustand"
+          address: 1000
+          data_type: uint16
+          scan_interval: 30
+          unique_id: lambda_wp_fehlerzustand
+          map:
+            0: Kein Fehler
+            1: Meldung
+            2: Warnung
+            3: Fehler
+            4: Störung
+          map_default: Unbekannt
+
+        # unchanged numeric sensor next to it, no map:
+        - name: "WP Vorlauftemperatur"
+          address: 1004
+          data_type: int16
+          scale: 0.01
+          precision: 2
+          unit_of_measurement: "°C"
+          device_class: temperature
+          state_class: measurement
+          nan_value: -32768
+          scan_interval: 15
+          unique_id: lambda_wp_vorlauftemperatur

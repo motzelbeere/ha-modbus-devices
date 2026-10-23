@@ -120,6 +120,8 @@ from .const import (
     CONF_HVAC_ONOFF_COIL,
     CONF_HVAC_ONOFF_REGISTER,
     CONF_INPUT_TYPE,
+    CONF_MAP,
+    CONF_MAP_DEFAULT,
     CONF_MAX_TEMP,
     CONF_MAX_VALUE,
     CONF_MIN_TEMP,
@@ -189,6 +191,8 @@ from .validators import (
     duplicate_swing_mode_validator,
     ensure_and_check_conflicting_scales_and_offsets,
     hvac_fixedsize_reglist_validator,
+    map_entries_validator,
+    map_validator,
     nan_validator,
     not_zero_value,
     register_int_list_validator,
@@ -500,8 +504,11 @@ SENSOR_SCHEMA = vol.All(
             vol.Optional(CONF_MAX_VALUE): vol.Coerce(float),
             vol.Optional(CONF_NAN_VALUE): nan_validator,
             vol.Optional(CONF_ZERO_SUPPRESS): cv.positive_float,
+            vol.Optional(CONF_MAP): map_entries_validator,
+            vol.Optional(CONF_MAP_DEFAULT): cv.string,
         }
     ),
+    map_validator,
 )
 
 BINARY_SENSOR_SCHEMA = BASE_COMPONENT_SCHEMA.extend(
