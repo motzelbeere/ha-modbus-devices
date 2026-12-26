@@ -114,6 +114,10 @@ from .modbus import ModbusHub
 
 PARALLEL_UPDATES = 1
 
+# Home Assistant 2026.11 renamed the temperature members to native_*. The old
+# names stop working in 2027.11, older releases only know the old ones.
+_HAS_NATIVE_TEMPERATURE = hasattr(ClimateEntity, "native_temperature_unit")
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -162,6 +166,25 @@ class ModbusThermostat(ModbusStructEntity, RestoreEntity, ClimateEntity):
         | ClimateEntityFeature.TURN_ON
     )
 
+    if not _HAS_NATIVE_TEMPERATURE:
+        # Old Home Assistant: serve the old names from the _attr_native_*
+        # values. These must not exist on new releases, where overriding an
+        # old name logs a deprecation warning.
+        @property
+        def current_temperature(self) -> float | None:
+            """Return the current temperature."""
+            return self._attr_native_current_temperature
+
+        @property
+        def target_temperature(self) -> float | None:
+            """Return the target temperature."""
+            return self._attr_native_target_temperature
+
+        @property
+        def temperature_unit(self) -> str:
+            """Return the unit of measurement."""
+            return self._attr_native_temperature_unit
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -175,9 +198,9 @@ class ModbusThermostat(ModbusStructEntity, RestoreEntity, ClimateEntity):
             CONF_TARGET_TEMP_WRITE_REGISTERS
         ]
         self._unit = config[CONF_TEMPERATURE_UNIT]
-        self._attr_current_temperature = None
-        self._attr_target_temperature = None
-        self._attr_temperature_unit = (
+        self._attr_native_current_temperature = None
+        self._attr_native_target_temperature = None
+        self._attr_native_temperature_unit = (
             UnitOfTemperature.FAHRENHEIT
             if self._unit == "F"
             else UnitOfTemperature.CELSIUS
@@ -332,7 +355,9 @@ class ModbusThermostat(ModbusStructEntity, RestoreEntity, ClimateEntity):
         await self.async_base_added_to_hass()
         state = await self.async_get_last_state()
         if state and state.attributes.get(ATTR_TEMPERATURE):
-            self._attr_target_temperature = float(state.attributes[ATTR_TEMPERATURE])
+            self._attr_native_target_temperature = float(
+                state.attributes[ATTR_TEMPERATURE]
+            )
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set new target hvac mode."""
@@ -493,7 +518,7 @@ class ModbusThermostat(ModbusStructEntity, RestoreEntity, ClimateEntity):
 
     async def _async_update(self) -> None:
         """Update Target & Current Temperature."""
-        self._attr_target_temperature = await self._async_read_register(
+        self._attr_native_target_temperature = await self._async_read_register(
             CALL_TYPE_REGISTER_HOLDING,
             self._target_temperature_register[
                 HVACMODE_TO_TARG_TEMP_REG_INDEX_ARRAY[self._attr_hvac_mode]
@@ -502,7 +527,7 @@ class ModbusThermostat(ModbusStructEntity, RestoreEntity, ClimateEntity):
             self._target_temp_offset,
         )
 
-        self._attr_current_temperature = await self._async_read_register(
+        self._attr_native_current_temperature = await self._async_read_register(
             self._input_type,
             self._address,
             self._current_temp_scale,
